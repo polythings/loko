@@ -1,0 +1,151 @@
+# Publishes the workspace's crates to crates.io when a version tag (vX.Y.Z) is pushed, then creates the GitHub
+# release with that version's CHANGELOG section.
+# crates.io uses trusted publishing: the job proves it is this workflow in this repository with a short-lived OIDC
+# token, so no registry token is stored anywhere. Each crate needs this workflow added as its trusted publisher on
+# crates.io (crate settings → Trusted Publishing: this repository, workflow publish.yml, environment crates-io).
+#
+# To release: set the version in Cargo.toml, move CHANGELOG.md's Unreleased notes under the new version, merge to
+# main, wait for CI, then push the tag: git tag vX.Y.Z && git push origin vX.Y.Z
+#
+# Run it by hand (Actions → Publish → Run workflow) to dry-run the publish; a manual run publishes nothing.
+# Publishing is idempotent: a version crates.io already has is skipped, so a failed run can be re-run.
+# No build caches: a release is built from a clean checkout, so a poisoned cache can't end up in it.
+name: Publish
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # A tag push publishes; a manual run only dry-runs.
+  DRY_RUN: ${{ github.event_name != 'push' }}
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        name: The tag matches the workspace version
+        run: |
+          version=$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -n 1)
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME doesn't match the version in Cargo.toml ($version)"
+            exit 1
+          fi
+          grep -q "^## $version " CHANGELOG.md || { echo "::error::CHANGELOG.md has no section for $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  ci:
+    # A tag publishes only a commit CI passed on: push the commit to main, wait for CI, then push the tag.
+    name: CI passed on the tagged commit
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          for _ in $(seq 120); do
+            run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --event push \
+              --json status,conclusion,url --jq '.[0] // empty')
+            if [ -n "$run" ] && [ "$(jq -r .status <<< "$run")" = completed ]; then
+              conclusion=$(jq -r .conclusion <<< "$run")
+              [ "$conclusion" = success ] && exit 0
+              echo "::error::CI on $GITHUB_SHA concluded $conclusion: $(jq -r .url <<< "$run")"
+              exit 1
+            fi
+            sleep 30
+          done
+          echo "::error::no finished CI run on $GITHUB_SHA after an hour (push the commit to main first)"
+          exit 1
+
+  crates:
+    name: Publish to crates.io
+    needs: [version, ci]
+    # A manual run skips the CI check and only dry-runs.
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    environment: ${{ github.event_name == 'push' && 'crates-io' || '' }}
+    permissions:
+      id-token: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - id: published
+        name: Already on crates.io?
+        run: |
+          # Every workspace crate that may be published; each checked on its own, since a run that failed partway
+          # published some of them.
+          crates=$(cargo metadata --no-deps --format-version 1 --locked \
+            | jq -r '.packages[] | select(.publish == null or (.publish | index("crates-io"))) | .name')
+          missing=""
+          for crate in $crates; do
+            status=$(curl -s -o /dev/null -w '%{http_code}' -A "$GITHUB_REPOSITORY release workflow" \
+              "https://crates.io/api/v1/crates/$crate/$VERSION")
+            case $status in
+              200) echo "$crate $VERSION is on crates.io already" ;;
+              404) missing="$missing $crate" ;;
+              *) echo "::error::crates.io answered $status for $crate $VERSION"; exit 1 ;;
+            esac
+          done
+          echo "missing=${missing# }" >> "$GITHUB_OUTPUT"
+      - if: env.DRY_RUN == 'true'
+        run: cargo publish --dry-run --locked --workspace
+      - if: env.DRY_RUN == 'false' && steps.published.outputs.missing != ''
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - if: env.DRY_RUN == 'false' && steps.published.outputs.missing != ''
+        # Cargo publishes the crates in dependency order.
+        run: |
+          read -ra crates <<< "$MISSING"
+          cargo publish --locked "${crates[@]/#/--package=}"
+        env:
+          MISSING: ${{ steps.published.outputs.missing }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
+  release:
+    name: GitHub release
+    needs: [version, crates]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create the release from the CHANGELOG section
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "The release for $GITHUB_REF_NAME exists already"
+            exit 0
+          fi
+          # The lines between "## $VERSION (date)" and the next "## " heading.
+          awk -v v="$VERSION" '$0 ~ "^## " { if (found) exit; if (index($0, "## " v " ") == 1) { found = 1; next } }
+            found' CHANGELOG.md > notes.md
+          name=${GITHUB_REPOSITORY#*/}
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$name $VERSION" --notes-file notes.md
