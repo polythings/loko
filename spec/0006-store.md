@@ -3,14 +3,14 @@ number: 6
 title: Store
 status: done
 updated: 2026-12-25
-versions: [0.2.0]
+versions: [0.2.0, unreleased]
 related: [1]
 issues: [6, 17]
 ---
 
 # 6. Store
 
-**Done** · updated 2026-12-25 · versions 0.2.0 · milestone: [0.2](milestones/v0-2.md)
+**Done** · updated 2026-12-25 · versions 0.2.0, unreleased · milestone: [0.2](milestones/v0-2.md)
 
 ## Summary
 
