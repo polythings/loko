@@ -53,6 +53,7 @@ jobs:
           cargo check -p loko --features tokio
           cargo check -p loko --features store
           cargo check -p loko --features object-store
+          cargo check -p loko --features object-store-aws
           cargo check -p loko-clock --no-default-features
           cargo check -p loko-clock --features tokio
           cargo check -p loko-random --no-default-features
@@ -61,6 +62,10 @@ jobs:
           cargo check -p loko-console
           cargo check -p loko-store
           cargo check -p loko-object-store
+          cargo check -p loko-object-store --features aws
+          cargo check -p loko-object-store --features gcp
+          cargo check -p loko-object-store --features azure
+          cargo check -p loko-object-store --features http
 
   wasm:
     name: WebAssembly (browser and WASI targets)

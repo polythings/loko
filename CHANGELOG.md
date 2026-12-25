@@ -9,7 +9,22 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - `Store::put_if_absent` and `Store::delete` say that a store must not repeat a request that failed or timed out. The
   store may have carried it out, and a repeated put-if-absent then says that an object was there already.
-  `loko-object-store` says how to build a client that doesn't.
+- **`loko-object-store`: a put-if-absent in S3, GCS, or Azure needs a feature.** `ObjectStoreAdapter::from_url` builds
+  a second client, which repeats no requests, with the new features `aws`, `gcp`, `azure`, and `http`. Without the
+  feature, `put_if_absent` is `Error::Unsupported` there, and says so. It worked before, but after a server error its
+  `false` could mean the caller's own object. Everything else works without the features. `loko` passes them on as
+  `object-store-aws`, `object-store-gcp`, `object-store-azure`, and `object-store-http`.
+
+### Added
+
+- `ObjectStoreAdapter::with_once`: the client that sends put-if-absent and deletes, for an adapter made from a client of
+  your own.
+
+### Fixed
+
+- `loko-object-store` sent a put-if-absent or a delete again after a server error, as `object_store`'s clients do. If
+  the store had carried it out, the put read as `false`, and the delete could take what another writer had put there
+  since ([#17](https://github.com/polythings/loko/issues/17)).
 
 ## 0.2.0 (2026-10-22)
 

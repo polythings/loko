@@ -28,6 +28,7 @@ assert!(expired(&clock, started));
 | `js` | `JsClock`, `JsRandom`, `JsConsole`, and `JsPlatform` (`wasm32-unknown-unknown`) |
 | `store` | `loko::store`: the `Store` service and `MemoryStore` |
 | `object-store` | `loko::object_store`: a `Store` over an `object_store` client |
+| `object-store-aws`, `object-store-gcp`, `object-store-azure`, `object-store-http` | The same, and the client that put-if-absent needs in S3, GCS, and Azure; it repeats no requests |
 
 `#[loko::service]` makes your own traits services and `#[loko::bundle]` bundles them with loko's. The
 [repository](https://github.com/polythings/loko) has the details.

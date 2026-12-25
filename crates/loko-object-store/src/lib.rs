@@ -6,9 +6,13 @@
 //! loko names objects by absolute URI (`s3://bucket/warehouse/t/metadata/v1.metadata.json`);
 //! the adapter maps them to paths under its root (`s3://bucket`).
 //!
-//! `object_store`'s clients repeat requests after a server error, also those that [`Store::put_if_absent`] and
-//! [`Store::delete`] ask to send once ([#17](https://github.com/polythings/loko/issues/17)). If you use either of them,
-//! build the client without that (`RetryConfig` with `max_retries: 0`).
+//! `object_store`'s clients repeat requests after a server error. [`Store::put_if_absent`] and [`Store::delete`] must
+//! not be repeated, so they are sent with a second client that doesn't do it:
+//!
+//! - [`ObjectStoreAdapter::from_url`] builds both clients for S3, GCS, Azure, and HTTP with this crate's features `aws`,
+//!   `gcp`, `azure`, and `http`. Without the feature, [`Store::put_if_absent`] is an error, and a delete may be repeated.
+//! - [`ObjectStoreAdapter::new`] sends everything with the client it gets. If that is one for a store behind a network,
+//!   pass a second one, built with `max_retries: 0` in its `RetryConfig`, to [`ObjectStoreAdapter::with_once`].
 //!
 //! ```
 //! use std::sync::Arc;
@@ -18,6 +22,8 @@
 //!
 //! let store = ObjectStoreAdapter::new(Arc::new(InMemory::new()), "memory://");
 //! ```
+
+mod clients;
 
 use std::fmt;
 use std::future::Future;
@@ -29,10 +35,13 @@ use object_store::path::Path;
 use object_store::{MultipartUpload, ObjectStore, ObjectStoreExt, PutMode, PutOptions, PutPayload};
 use url::Url;
 
+use crate::clients::{Clients, Once};
+
 /// A [`Store`] over an `object_store` client whose objects have URIs under `root`.
 #[derive(Clone)]
 pub struct ObjectStoreAdapter {
     store: Arc<dyn ObjectStore>,
+    once: Once,
     root: String,
     /// The root as shown in errors and `Debug`, without a password.
     shown: String,
@@ -40,7 +49,11 @@ pub struct ObjectStoreAdapter {
 
 impl fmt::Debug for ObjectStoreAdapter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ObjectStoreAdapter").field("store", &self.store).field("root", &self.shown).finish()
+        f.debug_struct("ObjectStoreAdapter")
+            .field("store", &self.store)
+            .field("once", &self.once)
+            .field("root", &self.shown)
+            .finish()
     }
 }
 
@@ -58,18 +71,37 @@ impl ObjectStoreAdapter {
     /// `store`, whose objects have URIs under `root`: the object at path `a/b` is `<root>/a/b`. The
     /// root is the store's scheme and bucket (`s3://bucket`, `gs://bucket`, `memory://`), or
     /// `file:///` for a local file system rooted at `/`.
+    ///
+    /// Every request goes out with `store`. If it is behind a network, and repeats requests after a server error as
+    /// `object_store`'s clients do by default, add a client that doesn't ([`with_once`](Self::with_once)).
     pub fn new(store: Arc<dyn ObjectStore>, root: impl Into<String>) -> Self {
         let mut root = root.into();
         if !root.ends_with('/') {
             root.push('/');
         }
         let shown = redacted(&root);
-        Self { store, root, shown }
+        Self { once: Once::Client(store.clone()), store, root, shown }
+    }
+
+    /// Sends put-if-absent and deletes with `once`: a client for the same store that doesn't repeat a request that failed
+    /// (`RetryConfig` with `max_retries: 0`).
+    ///
+    /// A put-if-absent that the store has carried out, and whose answer was an error, would otherwise be refused by its
+    /// own object when it is repeated, and read as `false`. A repeated delete can take what another writer has put
+    /// there since.
+    #[must_use]
+    pub fn with_once(self, once: Arc<dyn ObjectStore>) -> Self {
+        Self { once: Once::Client(once), ..self }
     }
 
     /// The store for `url`'s scheme and bucket (`s3://bucket/…`), configured with `options`
     /// (`object_store`'s keys, such as `aws_region`). Its backend must be enabled on
     /// `object_store`.
+    ///
+    /// This crate's feature for the backend (`aws`, `gcp`, `azure`, `http`) adds the client that repeats no requests
+    /// ([`with_once`](Self::with_once)). Without it, `put_if_absent` in S3, GCS, or Azure is [`Error::Unsupported`],
+    /// since its `false` could mean the caller's own object. A `delete` works, and may be repeated: that only matters
+    /// where a name is used again.
     pub fn from_url<I, K, V>(url: &str, options: I) -> Result<Self>
     where
         I: IntoIterator<Item = (K, V)>,
@@ -79,8 +111,9 @@ impl ObjectStoreAdapter {
         let parsed = Url::parse(url).map_err(|e| Error::Invalid(format!("{url}: {e}")))?;
         let root = root_of(&parsed);
         let root_url = Url::parse(&root).map_err(|e| Error::Invalid(format!("{root}: {e}")))?;
-        let (store, _) = object_store::parse_url_opts(&root_url, options).map_err(store_error)?;
-        Ok(Self::new(Arc::from(store), root))
+        let options = options.into_iter().map(|(key, value)| (key.as_ref().to_string(), value.into())).collect();
+        let Clients { store, once } = Clients::open(&root_url, options).map_err(store_error)?;
+        Ok(Self { once, ..Self::new(store, root) })
     }
 
     /// The path of the object at `uri`.
@@ -196,8 +229,18 @@ impl Store for ObjectStoreAdapter {
     }
 
     async fn put_if_absent(&self, uri: &str, bytes: Vec<u8>) -> Result<bool> {
+        let once = match &self.once {
+            Once::Client(once) => once,
+            Once::Missing(feature) => {
+                return Err(Error::Unsupported(format!(
+                    "put_if_absent in {} needs a client that doesn't repeat requests: turn on the feature `{feature}` of \
+                     loko-object-store, or pass one to ObjectStoreAdapter::with_once",
+                    self.shown
+                )));
+            }
+        };
         let options = PutOptions { mode: PutMode::Create, ..PutOptions::default() };
-        match self.store.put_opts(&self.path(uri)?, PutPayload::from(bytes), options).await {
+        match once.put_opts(&self.path(uri)?, PutPayload::from(bytes), options).await {
             Ok(_) => Ok(true),
             Err(object_store::Error::AlreadyExists { .. } | object_store::Error::Precondition { .. }) => Ok(false),
             Err(e) => Err(store_error(e)),
@@ -231,8 +274,12 @@ impl Store for ObjectStoreAdapter {
     }
 
     async fn delete(&self, uris: &[String]) -> Result<()> {
+        let client = match &self.once {
+            Once::Client(once) => once,
+            Once::Missing(_) => &self.store,
+        };
         let deletes = uris.iter().map(|uri| async move {
-            match self.store.delete(&self.path(uri)?).await {
+            match client.delete(&self.path(uri)?).await {
                 Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
                 Err(e) => Err(store_error(e)),
             }
@@ -240,6 +287,10 @@ impl Store for ObjectStoreAdapter {
         futures_util::future::try_join_all(deletes).await.map(drop)
     }
 }
+
+#[cfg(test)]
+#[cfg(all(not(target_arch = "wasm32"), feature = "aws", feature = "gcp", feature = "azure", feature = "http"))]
+mod server_errors;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
@@ -347,6 +398,18 @@ mod tests {
         let Err(Error::Invalid(message)) = store.get("s3://elsewhere/x").await else { panic!("outside the store") };
         assert!(message.contains("user:***@host") && !message.contains("secret"), "{message}");
         assert_eq!(redacted("s3://bucket/"), "s3://bucket/");
+    }
+
+    #[tokio::test]
+    async fn without_a_client_that_sends_once_there_is_no_put_if_absent() {
+        let store = ObjectStoreAdapter { once: Once::Missing("aws"), ..adapter() };
+        let refused = store.put_if_absent("memory://t/a", b"1".to_vec()).await;
+        let Err(Error::Unsupported(message)) = refused else { panic!("{refused:?}") };
+        assert!(message.contains("feature `aws`") && message.contains("with_once"), "{message}");
+        assert!(!store.exists("memory://t/a").await.unwrap());
+        store.put("memory://t/a", vec![]).await.unwrap();
+        store.delete(&["memory://t/a".into()]).await.unwrap();
+        assert!(!store.exists("memory://t/a").await.unwrap());
     }
 
     #[tokio::test]
