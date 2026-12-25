@@ -8,7 +8,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - `Store::put_if_absent` and `Store::delete` say that a store must not repeat a request that failed or timed out. The
-  store may have carried it out, and a repeated put-if-absent then takes the caller's own object for another writer's.
+  store may have carried it out, and a repeated put-if-absent then says that an object was there already.
   `loko-object-store` says how to build a client that doesn't.
 
 ## 0.2.0 (2026-10-22)

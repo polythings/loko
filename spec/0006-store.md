@@ -25,7 +25,8 @@ over S3, a local directory, memory, or a JavaScript binding.
   are not an error). Paths are absolute URIs.
 - **Sent once:** a `put_if_absent` or a `delete` that failed or timed out isn't repeated by the store. It may have been
   carried out. A second put-if-absent is then refused by the caller's own object, and a second delete can take what
-  another writer has put there since. The caller gets the error, and looks what is there before it tries again.
+  another writer has put there since. The caller gets the error. After a put it can look whose object is there. After a
+  delete that isn't enough, since another writer can put an object there between the look and a second delete.
 - **`Error`:** `NotFound`, `Invalid`, `Unsupported`, and `Store` (the backend's error, as text); `non_exhaustive`.
   Libraries with their own error type convert from it.
 - **`MemoryStore`:** objects in memory, for tests. Clones share the objects.

@@ -31,7 +31,7 @@ pub trait Store {
     ///
     /// Send the request once. If it fails or times out, return the error and don't repeat it: the store may have
     /// carried it out, and would then refuse the second request because of what the first one wrote. `false` has to
-    /// mean that another writer's object was there.
+    /// mean that an object was there before this call.
     fn put_if_absent(&self, uri: &str, bytes: Vec<u8>) -> impl Future<Output = Result<bool>>;
     /// Starts a multipart upload to `uri`.
     fn upload(&self, uri: &str) -> impl Future<Output = Result<Self::Upload>>;

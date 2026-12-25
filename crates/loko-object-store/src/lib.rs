@@ -7,8 +7,8 @@
 //! the adapter maps them to paths under its root (`s3://bucket`).
 //!
 //! `object_store`'s clients repeat requests after a server error, also those that [`Store::put_if_absent`] and
-//! [`Store::delete`] ask to send once ([#17](https://github.com/polythings/loko/issues/17)). For a store that writers
-//! commit to, build the client without that (`RetryConfig` with `max_retries: 0`).
+//! [`Store::delete`] ask to send once ([#17](https://github.com/polythings/loko/issues/17)). If you use either of them,
+//! build the client without that (`RetryConfig` with `max_retries: 0`).
 //!
 //! ```
 //! use std::sync::Arc;
