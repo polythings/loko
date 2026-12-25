@@ -28,12 +28,19 @@ pub trait Store {
     /// Writes (or replaces) the object at `uri`.
     fn put(&self, uri: &str, bytes: Vec<u8>) -> impl Future<Output = Result<()>>;
     /// Writes the object at `uri` unless one exists; `false` if one did. The commit primitive.
+    ///
+    /// Send the request once. If it fails or times out, return the error and don't repeat it: the store may have
+    /// carried it out, and would then refuse the second request because of what the first one wrote. `false` has to
+    /// mean that another writer's object was there.
     fn put_if_absent(&self, uri: &str, bytes: Vec<u8>) -> impl Future<Output = Result<bool>>;
     /// Starts a multipart upload to `uri`.
     fn upload(&self, uri: &str) -> impl Future<Output = Result<Self::Upload>>;
     /// Objects whose URI starts with `prefix` (a string prefix, not only a directory).
     fn list(&self, prefix: &str) -> impl Future<Output = Result<Vec<Listed>>>;
     /// Deletes objects; missing ones are not an error.
+    ///
+    /// Don't repeat a request that failed or timed out: the store may have carried it out, and another writer may have
+    /// put a new object there since.
     fn delete(&self, uris: &[String]) -> impl Future<Output = Result<()>>;
 }
 

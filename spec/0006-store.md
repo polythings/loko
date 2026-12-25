@@ -2,15 +2,15 @@
 number: 6
 title: Store
 status: done
-updated: 2026-10-21
+updated: 2026-12-25
 versions: [0.2.0]
 related: [1]
-issues: [6]
+issues: [6, 17]
 ---
 
 # 6. Store
 
-**Done** · updated 2026-10-21 · versions 0.2.0 · milestone: [0.2](milestones/v0-2.md)
+**Done** · updated 2026-12-25 · versions 0.2.0 · milestone: [0.2](milestones/v0-2.md)
 
 ## Summary
 
@@ -23,6 +23,9 @@ over S3, a local directory, memory, or a JavaScript binding.
   `false` when an object is there: the commit primitive of table formats), `upload` (a multipart `Upload`: parts in
   order, then `complete` or `abort`), `list` (by string prefix, not only by directory), and `delete` (missing objects
   are not an error). Paths are absolute URIs.
+- **Sent once:** a `put_if_absent` or a `delete` that failed or timed out isn't repeated by the store. It may have been
+  carried out. A second put-if-absent is then refused by the caller's own object, and a second delete can take what
+  another writer has put there since. The caller gets the error, and looks what is there before it tries again.
 - **`Error`:** `NotFound`, `Invalid`, `Unsupported`, and `Store` (the backend's error, as text); `non_exhaustive`.
   Libraries with their own error type convert from it.
 - **`MemoryStore`:** objects in memory, for tests. Clones share the objects.
@@ -31,12 +34,14 @@ over S3, a local directory, memory, or a JavaScript binding.
   - `ReadOnlyStore`: reads through; `put`, `put_if_absent`, `upload`, and `delete` return `Unsupported`.
   - `PrefixedStore`: passes on only URIs under its prefix (a `/` is added if missing), refusing the rest and any `.`
     or `..` segment with `Invalid`. A `delete` with one URI outside deletes nothing.
-- **`ObjectStoreAdapter`** (`loko-object-store`): a `Store` over any `object_store` client, from a client and a root
-  URI or from a URL with options (the root is everything before the path: scheme, userinfo such as Azure's
-  filesystem, host, and port; a password shows as `***` in errors and `Debug`). Put-if-absent is
-  `PutMode::Create`. An empty range, or one starting past the end, reads as no bytes, as in `MemoryStore`. Listing a
-  prefix lists its directory from an offset just before the prefix, so `…/metadata/v` skips the manifests before it. The crate enables no backends; the application
-  turns on the ones it needs on its own `object_store` dependency.
+- **`ObjectStoreAdapter`** (`loko-object-store`): a `Store` over any `object_store` client, from a client and a root URI
+  or from a URL with options (the root is everything before the path: scheme, userinfo such as Azure's filesystem, host,
+  and port; a password shows as `***` in errors and `Debug`). Put-if-absent is `PutMode::Create`. The client repeats
+  both requests after a server error unless it's built without retries, which the crate's documentation says
+  ([#17](https://github.com/polythings/loko/issues/17)). An empty range, or one starting past the end, reads as no
+  bytes, as in `MemoryStore`. Listing a prefix lists its directory from an offset just before the prefix, so
+  `…/metadata/v` skips the manifests before it. The crate enables no backends; the application turns on the ones it
+  needs on its own `object_store` dependency.
 - **Not in the platforms:** a program bundles a store with a platform ([spec 7](0007-platforms.md)).
 
 ## Decisions
@@ -48,6 +53,8 @@ over S3, a local directory, memory, or a JavaScript binding.
 ## Open questions and issues
 
 - [#6](https://github.com/polythings/loko/issues/6) Store adapter for OpenDAL (loko-opendal)
+- [#17](https://github.com/polythings/loko/issues/17) ObjectStoreAdapter: a put-if-absent that was carried out can come
+  back as refused
 
 ## History
 
@@ -55,3 +62,5 @@ over S3, a local directory, memory, or a JavaScript binding.
 - 2026-10-21: review fixes: `from_url` keeps the port, empty and past-the-end ranges read as no bytes,
   and listing starts from an offset. Wrappers `CountingStore`, `ReadOnlyStore`, and `PrefixedStore` added.
 - 2026-10-22: released in 0.2.0.
+- 2026-12-25: a store sends a put-if-absent and a delete once
+  ([Timelake #317](https://github.com/polythings/timelake/issues/317)).
