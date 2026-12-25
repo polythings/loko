@@ -22,6 +22,11 @@ js = ["loko-clock/js", "loko-random/js", "loko-console/js"]
 store = ["dep:loko-store"]
 # `loko::object_store`: a `Store` over an `object_store` client.
 object-store = ["store", "dep:loko-object-store"]
+# The same with the client that put-if-absent needs in S3, GCS, and Azure. It repeats no requests, deletes included.
+object-store-aws = ["object-store", "loko-object-store/aws"]
+object-store-gcp = ["object-store", "loko-object-store/gcp"]
+object-store-azure = ["object-store", "loko-object-store/azure"]
+object-store-http = ["object-store", "loko-object-store/http"]
 
 [dependencies]
 loko-clock.workspace = true

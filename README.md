@@ -52,6 +52,7 @@ tokio = { version = "1", features = ["macros", "rt"] } # for the examples' #[tok
 | `js` | `JsClock`, `JsRandom`, `JsConsole`, and `JsPlatform` (`wasm32-unknown-unknown`) |
 | `store` | `loko::store`: the `Store` service, `MemoryStore`, and the store wrappers |
 | `object-store` | `loko::object_store`: a `Store` over an `object_store` client (S3, GCS, Azure, local files) |
+| `object-store-aws`, `object-store-gcp`, `object-store-azure`, `object-store-http` | The same, and the client that put-if-absent needs in S3, GCS, and Azure; it repeats no requests |
 
 ## Guide
 

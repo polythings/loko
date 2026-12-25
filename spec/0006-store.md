@@ -37,12 +37,21 @@ over S3, a local directory, memory, or a JavaScript binding.
     or `..` segment with `Invalid`. A `delete` with one URI outside deletes nothing.
 - **`ObjectStoreAdapter`** (`loko-object-store`): a `Store` over any `object_store` client, from a client and a root URI
   or from a URL with options (the root is everything before the path: scheme, userinfo such as Azure's filesystem, host,
-  and port; a password shows as `***` in errors and `Debug`). Put-if-absent is `PutMode::Create`. The client repeats
-  both requests after a server error unless it's built without retries, which the crate's documentation says
-  ([#17](https://github.com/polythings/loko/issues/17)). An empty range, or one starting past the end, reads as no
-  bytes, as in `MemoryStore`. Listing a prefix lists its directory from an offset just before the prefix, so
-  `…/metadata/v` skips the manifests before it. The crate enables no backends; the application turns on the ones it
-  needs on its own `object_store` dependency.
+  and port; a password shows as `***` in errors and `Debug`). Put-if-absent is `PutMode::Create`. An empty range, or one
+  starting past the end, reads as no bytes, as in `MemoryStore`. Listing a prefix lists its directory from an offset
+  just before the prefix, so `…/metadata/v` skips the manifests before it. The crate enables no backends; the
+  application turns on the ones it needs on its own `object_store` dependency.
+- **Two clients in `ObjectStoreAdapter`:** `object_store`'s clients repeat requests after a server error, which a
+  put-if-absent and a delete must not be. A client can't be asked to send one request once, and no option of a URL turns
+  repeats off, only the builder of each backend. So `from_url` builds a second client for these two, with the same
+  options and credentials, and the crate has a feature for each backend (`aws`, `gcp`, `azure`, `http`). If the feature
+  is off:
+  - `put_if_absent` in S3, GCS, or Azure is `Unsupported`, and names the feature. A wrong `false` would break a commit
+    without anybody noticing.
+  - `delete` works with the one client, and may be repeated. That only matters where a name is used again, and an error
+    would stop programs that delete files with unique names.
+
+  `new` gets a client, and can't know which one: memory and local files repeat nothing. `with_once` adds the second one.
 - **Not in the platforms:** a program bundles a store with a platform ([spec 7](0007-platforms.md)).
 
 ## Decisions
@@ -54,8 +63,6 @@ over S3, a local directory, memory, or a JavaScript binding.
 ## Open questions and issues
 
 - [#6](https://github.com/polythings/loko/issues/6) Store adapter for OpenDAL (loko-opendal)
-- [#17](https://github.com/polythings/loko/issues/17) ObjectStoreAdapter: a put-if-absent that was carried out can come
-  back as refused
 
 ## History
 
@@ -65,3 +72,5 @@ over S3, a local directory, memory, or a JavaScript binding.
 - 2026-10-22: released in 0.2.0.
 - 2026-12-25: a store sends a put-if-absent and a delete once
   ([Timelake #317](https://github.com/polythings/timelake/issues/317)).
+- 2026-12-25: `ObjectStoreAdapter` does, with a second client (#17). Considered: one client without repeats. Every read
+  would then fail at the first server error.

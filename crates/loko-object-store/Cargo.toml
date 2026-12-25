@@ -10,6 +10,14 @@ repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[features]
+# A second client for the backend, which repeats no requests: put-if-absent needs it. These bring no HTTP client:
+# applications choose that with `aws`, `gcp`, `azure`, or `http` on their own `object_store` dependency.
+aws = ["object_store/aws-base", "dep:getrandom"]
+gcp = ["object_store/gcp-base", "dep:getrandom"]
+azure = ["object_store/azure-base", "dep:getrandom"]
+http = ["object_store/http-base", "dep:getrandom"]
+
 [dependencies]
 loko-store.workspace = true
 # Without features: applications enable the backends they need (`aws`, `gcp`, `azure`, `http`, `fs`, or the `*-base`
@@ -18,10 +26,15 @@ object_store.workspace = true
 futures-util.workspace = true
 url.workspace = true
 
+# `object_store`'s backends draw random numbers, and on this target `getrandom` compiles only with a source that somebody
+# chooses. It's JavaScript's here, which `object_store` needs there in any case.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom = { workspace = true, features = ["wasm_js"], optional = true }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-object_store = { workspace = true, features = ["fs"] }
+object_store = { workspace = true, features = ["fs", "http"] }
 tempfile = "3"
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
 
 [package.metadata.docs.rs]
 all-features = true
